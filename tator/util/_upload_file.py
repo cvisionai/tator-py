@@ -135,7 +135,7 @@ def _upload_file(
                         count += 1
                         response = api.complete_upload(
                             project,
-                            upload_completion_spec={
+                            {
                                 "key": upload_info.key,
                                 "upload_id": upload_info.upload_id,
                                 "parts": sorted(parts, key=lambda x: x["PartNumber"]),

@@ -348,6 +348,8 @@ def transcode_single(path, args, gid):
     if transcode_mode == "video":
         video_transcode_logic(args, path, paths, media_id, fnames)
     elif transcode_mode == "tiff":
+        if tiff_transcode_logic is None:
+            raise RuntimeError("TIFF ingest requires GDAL Python bindings in the transcode client image")
         tiff_transcode_logic(args, path, paths, media_id)
 
     # Clean up after the transcode is finished (if enabled).
