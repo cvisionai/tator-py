@@ -358,7 +358,7 @@ def transcode_single(path, args, gid):
             path = paths[key]
             if os.path.isdir(path):
                 shutil.rmtree(path)
-            else:
+            elif os.path.exists(path):
                 os.remove(path)
 
     # Send an email.

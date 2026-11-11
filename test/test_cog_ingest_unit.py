@@ -374,6 +374,37 @@ class CogTests(unittest.TestCase):
         self.assertEqual(results[-1][0], 100)
         self.assertEqual([p["PartNumber"] for p in bodies[0]["parts"]], [1, 2, 3])
 
+    def test_tiff_cli_cleanup_handles_missing_gif_and_completed_retry(self):
+        from tator.transcode.__main__ import transcode_single
+
+        src = self.source()
+        api = FakeAPI()
+        args = SimpleNamespace(
+            url=None,
+            name=None,
+            uid="fixture",
+            media_id=100,
+            cleanup=True,
+            email_spec=None,
+            host="fixture",
+            token="not-a-token",
+            project=230,
+            bucket_id=None,
+        )
+
+        def upload(_api, project, path, **kw):
+            yield 100, SimpleNamespace(key="org/230/100/" + kw["filename"])
+
+        with (
+            patch.object(tiff, "get_api", return_value=api),
+            patch.object(tiff, "_upload_file", side_effect=upload),
+        ):
+            transcode_single(str(src), args, "fixture-group")
+            transcode_single(str(src), args, "fixture-group")
+        self.assertEqual(api.attributes["GDALInfo"]["ingest"]["status"], "complete")
+        self.assertEqual(len(api.files["image"]), 1)
+        self.assertFalse((self.root / "source_transcoded").exists())
+
 
 class FakeAPI:
     def __init__(self):
