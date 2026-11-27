@@ -8,8 +8,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+try:
+    from osgeo import gdal, osr
+except ModuleNotFoundError as exc:
+    if exc.name != "osgeo":
+        raise
+    raise unittest.SkipTest("COG ingest tests require GDAL Python bindings (osgeo)") from exc
+
 import numpy as np
-from osgeo import gdal, osr
 from tator.transcode import cog, tiff
 
 
