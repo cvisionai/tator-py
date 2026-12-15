@@ -133,7 +133,7 @@ class MediaUtil:
       raise RuntimeError(f"Media {media.id} does not have streaming or image media!")
 
   def get_clip(self, frame_ranges):
-    """ Generate a temporary MP4 clip, or a MOV clip for virtual ProRes.
+    """ Generate a temporary MP4 clip, or a MOV clip for virtual ProRes or FFV1.
 
       :param frame_ranges: tuple or list of tuples representing (begin,
                                      end) -- range is inclusive!
@@ -160,7 +160,7 @@ class MediaUtil:
       lookup, segment_info = self._make_temporary_videos(impacted_segments)
 
     virtual = (self._segment_info or {}).get("virtual_mp4")
-    extension = "mov" if virtual and virtual.get("codec") == "prores" else "mp4"
+    extension = "mov" if virtual and virtual.get("codec") in ("prores", "ffv1") else "mp4"
     leading_pictures = {}
     if virtual:
       leading_pictures = {
@@ -459,6 +459,8 @@ class MediaUtil:
             # picture. Select in display order within the fetched fragments.
             inputs.extend(["-i", path])
             video_filters.append(f"select=eq(n\\,{frame - first})")
+            if "coded_width" in self._segment_info["virtual_mp4"]:
+              video_filters.extend([f"scale={self._width}:{self._height}", "setsar=1"])
           else:
             inputs.extend(["-ss", self._frame_to_time_str(frame, first), "-i", path])
         elif self._external_fetch == 'hls':

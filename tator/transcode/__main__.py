@@ -213,7 +213,8 @@ def video_transcode_logic(args, path, paths, media_id, fnames):
                 filters = _parse_filter_complex(getattr(args, "filter_complex", None))
                 if (virtual and media.fps and not fnames and not isinstance(path, list)
                         and filters is None and args.force_fps < 0):
-                    filters = virtual_mp4_input_chains(media.fps)
+                    width = media.width if media.width != workload["raw_width"] else None
+                    filters = virtual_mp4_input_chains(media.fps, width)
                 convert_streaming(
                     **workload,
                     host=args.host,

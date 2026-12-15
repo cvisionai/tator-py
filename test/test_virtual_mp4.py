@@ -59,7 +59,8 @@ def _source(path, codec, height=360, count=97):
         "hevc": ["libx265", "-preset", "veryfast", "-x265-params",
                  "pools=2:scenecut=0:open-gop=1:log-level=error"],
         "av1": ["libsvtav1", "-preset", "7", "-crf", "24", "-svtav1-params", "lp=2"],
-        "ffv1": ["ffv1"],
+        "ffv1": ["ffv1", "-level", "3"],
+        "ffvhuff": ["ffvhuff"],
     }
     # The CI worker uses SVT-AV1. The Azure job runs on an older host
     # FFmpeg with libaom instead. Both must exercise AV1.
@@ -169,9 +170,13 @@ def test_default_ladder_only_replaces_full_resolution(client, video_type, video)
     ]
 
 
+def test_ffv1_original(client, project, video_type, tmp_path):
+    _ingest(client, project, video_type, _source(tmp_path / "lossless.mkv", "ffv1"))
+
+
 def test_unsupported_source_uses_normal_transcode(client, project, video_type, tmp_path):
     _ingest(client, project, video_type,
-            _source(tmp_path / "unindexable.mkv", "ffv1"), virtual=False)
+            _source(tmp_path / "unindexable.mkv", "ffvhuff"), virtual=False)
 
 
 @pytest.mark.parametrize("height,codec,name", [(360, "h264", "repeat.mp4"), (432, "hevc", "repeat.mkv")],

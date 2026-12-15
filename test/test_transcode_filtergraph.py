@@ -22,6 +22,11 @@ def test_virtual_mp4_input_uses_original_frame_clock(rate):
     assert graph == "[0:v:0]setsar=1,settb=expr=1001/30000,setpts=N[concatenated]"
 
 
+def test_virtual_mp4_input_uses_display_dimensions_before_setting_square_pixels():
+    graph = render_filtergraph(virtual_mp4_input_chains(25, display_width=960))
+    assert graph == "[0:v:0]scale=960:ih,setsar=1,settb=expr=1/25,setpts=N[concatenated]"
+
+
 def test_render_filter_forms():
     assert render_filter("scale=-2:720") == "scale=-2:720"
     assert render_filter({"name": "hwupload"}) == "hwupload"

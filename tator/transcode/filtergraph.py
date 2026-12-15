@@ -103,14 +103,16 @@ def streaming_input_chains(num_segments, width, height, fps, deinterlace):
     return chains
 
 
-def virtual_mp4_input_chains(frame_rate):
+def virtual_mp4_input_chains(frame_rate, display_width=None):
     """Give every original picture one proxy picture, including on reimport."""
     # The index supplies an exact fraction on ingest. A subsequent import
     # sees the same rate as a float in the media response.
     rate = Fraction(frame_rate)
     if isinstance(frame_rate, float):
         rate = rate.limit_denominator()
-    return [filter_chain(["0:v:0"], [
+    # Match the square-pixel annotation canvas before scaling the proxy.
+    filters = [f"scale={display_width}:ih"] if display_width else []
+    return [filter_chain(["0:v:0"], filters + [
         "setsar=1", f"settb=expr={rate.denominator}/{rate.numerator}", "setpts=N",
     ], [CONCATENATED])]
 
