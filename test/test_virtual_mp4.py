@@ -5,6 +5,7 @@ opt in, so the original suites still cover conventional transcodes.
 """
 from email import policy
 from email.parser import BytesParser
+from functools import lru_cache
 from io import BytesIO
 import json
 from pathlib import Path
@@ -291,10 +292,21 @@ def _animation(data, frames):
         assert [_marker(f) for f in ImageSequence.Iterator(image)] == frames
 
 
+@lru_cache(maxsize=1)
+def _passthrough_args():
+    # Count every decoded frame on both the worker and the older Azure test host.
+    help_text = subprocess.check_output(
+        ["ffmpeg", "-hide_banner", "-h", "full"], stderr=subprocess.STDOUT
+    )
+    if b"-fps_mode" in help_text:
+        return "-fps_mode", "passthrough"
+    return "-vsync", "0"
+
+
 def _movie(path):
     pixels = subprocess.check_output([
         "ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:v:0",
-        "-vf", "scale=8:1:flags=neighbor", "-pix_fmt", "gray", "-vsync", "0",
+        "-vf", "scale=8:1:flags=neighbor", "-pix_fmt", "gray", *_passthrough_args(),
         "-f", "rawvideo", "-",
     ])
     assert pixels and len(pixels) % 8 == 0
