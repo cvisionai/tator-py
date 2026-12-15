@@ -1,5 +1,7 @@
 """ Tests for filter graph construction. These need neither ffmpeg nor a Tator server. """
 
+from fractions import Fraction
+
 import pytest
 
 from tator.transcode.filtergraph import (
@@ -8,9 +10,16 @@ from tator.transcode.filtergraph import (
     render_filter,
     render_filtergraph,
     streaming_input_chains,
+    virtual_mp4_input_chains,
 )
 
 DEINTERLACE = "bwdif=mode=send_frame:deint=interlaced"
+
+
+@pytest.mark.parametrize("rate", [Fraction(30000, 1001), 30000 / 1001])
+def test_virtual_mp4_input_uses_original_frame_clock(rate):
+    graph = render_filtergraph(virtual_mp4_input_chains(rate))
+    assert graph == "[0:v:0]setsar=1,settb=expr=1001/30000,setpts=N[concatenated]"
 
 
 def test_render_filter_forms():

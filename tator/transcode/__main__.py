@@ -20,6 +20,7 @@ from ..util.get_api import get_api
 
 from .create_media import create_media
 from .determine_transcode import determine_transcode, update_media
+from .filtergraph import virtual_mp4_input_chains
 from .transcode import convert_streaming
 from .transcode import convert_archival
 from .transcode import convert_audio
@@ -179,13 +180,16 @@ def video_transcode_logic(args, path, paths, media_id, fnames):
             bucket_id=args.bucket_id,
         )
 
+        media = get_api(args.host, args.token).get_media(media_id)
+        streams = media.media_files.streaming if media.media_files else None
+        virtual = any(stream.get("virtual_mp4") for stream in streams or [])
         if fnames:
             workloads_list = []
             for fname in fnames:
                 # Determine transcodes that need to be done.
                 workloads = determine_transcode(
                     args.host, args.token, args.type, media_id, fname, group_to=args.group_to,
-                    project=args.project,
+                    project=args.project, media_obj=media,
                 )
                 workloads_list.append(workloads)
                 if compare_workloads(workloads_list):
@@ -197,7 +201,7 @@ def video_transcode_logic(args, path, paths, media_id, fnames):
             # Determine transcodes that need to be done.
             workloads = determine_transcode(
                 args.host, args.token, args.type, media_id, path, group_to=args.group_to,
-                project=args.project,
+                project=args.project, media_obj=media,
             )
 
         # Transcode the video file.
@@ -206,6 +210,10 @@ def video_transcode_logic(args, path, paths, media_id, fnames):
             del workload['category']
             del workload['id']
             if category == 'streaming':
+                filters = _parse_filter_complex(getattr(args, "filter_complex", None))
+                if (virtual and media.fps and not fnames and not isinstance(path, list)
+                        and filters is None and args.force_fps < 0):
+                    filters = virtual_mp4_input_chains(media.fps)
                 convert_streaming(
                     **workload,
                     host=args.host,
@@ -215,7 +223,7 @@ def video_transcode_logic(args, path, paths, media_id, fnames):
                     hwaccel=args.hwaccel,
                     force_fps=args.force_fps,
                     inhibit_upload=args.inhibit_upload,
-                    filter_complex=_parse_filter_complex(getattr(args, "filter_complex", None)),
+                    filter_complex=filters,
                     bucket_id=args.bucket_id,
                 )
             elif category == 'archival':
@@ -269,6 +277,11 @@ def video_transcode_logic(args, path, paths, media_id, fnames):
             inhibit_upload=args.inhibit_upload,
             bucket_id=args.bucket_id,
         )
+
+        # A rebuilt proxy must not replace the dimensions and timeline of
+        # an existing virtual original with those of a lower resolution.
+        if virtual:
+            return
 
         # Patch the media with the concatenated file
         max_res = max(resolutions)

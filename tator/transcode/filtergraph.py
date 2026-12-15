@@ -11,6 +11,8 @@ to ``[concatenated]`` (:func:`streaming_input_chains`), and an output stage from
 can replace the input stage with their own chains, as long as it produces ``[concatenated]``.
 """
 
+from fractions import Fraction
+
 CONCATENATED = "concatenated"
 
 # Characters with meaning in filter graph or filter option syntax.
@@ -99,6 +101,18 @@ def streaming_input_chains(num_segments, width, height, fps, deinterlace):
                                [f"concat=n={num_segments + 1}:v=1:a=0"],
                                [CONCATENATED]))
     return chains
+
+
+def virtual_mp4_input_chains(frame_rate):
+    """Give every original picture one proxy picture, including on reimport."""
+    # The index supplies an exact fraction on ingest. A subsequent import
+    # sees the same rate as a float in the media response.
+    rate = Fraction(frame_rate)
+    if isinstance(frame_rate, float):
+        rate = rate.limit_denominator()
+    return [filter_chain(["0:v:0"], [
+        "setsar=1", f"settb=expr={rate.denominator}/{rate.numerator}", "setpts=N",
+    ], [CONCATENATED])]
 
 
 def streaming_output_chains(outputs):

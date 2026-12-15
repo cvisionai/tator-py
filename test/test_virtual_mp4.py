@@ -35,6 +35,7 @@ from .test_download_media import test_download_video
 from .test_extract import test_extract
 from .test_get_clip import test_get_clip
 from .test_getframe import test_get_frame
+from .test_import_media import wait_for_transcode
 from .test_localization_graphic import test_localization_graphic_video
 from .test_media import test_get_audio, test_get_by_id, test_get_file
 from .test_multi import test_make_multi_stream, test_missing_gif
@@ -76,14 +77,14 @@ def _source(path, codec, height=360, count=97):
     return path
 
 
-def _ingest(api, project, video_type, source, *, virtual=True):
+def _ingest(api, project, video_type, source, *, virtual=True, media_id=None):
     for _, upload in _upload_file(api, project, str(source)):
         pass
     url = api.get_download_info(project, download_info_spec={"keys": [upload.key]})[0].url
     uid = str(uuid4())
     api.transcode(project, transcode_spec={
         "type": video_type, "name": source.name, "url": url, "size": source.stat().st_size,
-        "md5": tator.util.md5sum(str(source)),
+        "md5": tator.util.md5sum(str(source)), "media_id": media_id,
         "uid": uid, "gid": str(uuid4()), "section": "Virtual MP4", "prefer_original": True,
     })
     # Wait for this job, not the first media with a matching filename. CI
@@ -170,6 +171,50 @@ def test_default_ladder_only_replaces_full_resolution(client, video_type, video)
 def test_unsupported_source_uses_normal_transcode(client, project, video_type, tmp_path):
     _ingest(client, project, video_type,
             _source(tmp_path / "unindexable.mkv", "ffv1"), virtual=False)
+
+
+@pytest.mark.parametrize("height,codec,name", [(360, "h264", "repeat.mp4"), (432, "hevc", "repeat.mkv")],
+                         ids=["profile-height", "between-heights"])
+def test_virtual_reimport(client, project, video_type, tmp_path, height, codec, name):
+    """Repeat an SDK import into the same ID, including a missing proxy."""
+    path = _source(tmp_path / name, codec, height)
+    md5 = tator.util.md5sum(str(path))
+    media_id, = client.create_media_list(project, [{
+        "type": video_type, "name": path.name, "md5": md5, "section": "Virtual MP4",
+    }]).id
+    assert _ingest(client, project, video_type, path, media_id=media_id) == media_id
+    before = client.get_media(media_id)
+
+    def reimport():
+        archive, = client.get_media(media_id, presigned=3600).media_files.archival
+        job = tator.util.import_media(client, video_type, archive.path, media_id=media_id,
+                                      fname=path.name, md5=md5, size=path.stat().st_size)
+        wait_for_transcode(client, job.id)
+        after = client.get_media(media_id)
+        assert (after.height, after.width, after.fps, after.num_frames) == (
+            before.height, before.width, before.fps, before.num_frames,
+        )
+        return after.media_files
+
+    assert reimport().to_dict() == before.media_files.to_dict()
+    # A virtual original satisfies the full-size slot even when the profile
+    # specifies AV1. It should not suppress a missing lower resolution.
+    streams = before.media_files.streaming
+    index, = (i for i, s in enumerate(streams) if s.resolution[0] == 144)
+    client.delete_video_file(media_id, role="streaming", index=index)
+    restored = reimport()
+    assert sorted(s.resolution[0] for s in restored.streaming) == sorted(s.resolution[0] for s in streams)
+    assert {s.path for s in restored.streaming if s.resolution[0] != 144} == {
+        s.path for s in streams if s.resolution[0] != 144
+    }
+    files = client.get_media(media_id, presigned=3600).media_files
+    proxy, = (s for s in files.streaming if s.resolution[0] == 144)
+    assert proxy.codec == "av1" and not proxy.get("virtual_mp4")
+    response = requests.get(proxy.path, timeout=60)
+    response.raise_for_status()
+    output = tmp_path / "restored.mp4"
+    output.write_bytes(response.content)
+    assert _movie(output) == list(range(before.num_frames))
 
 
 @pytest.mark.parametrize("transfer", [False, True], ids=["same-host", "cross-host"])
