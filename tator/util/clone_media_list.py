@@ -195,12 +195,14 @@ def clone_media_list(src_api, query_params, dest_project, media_mapping={}, dest
                 # A signed virtual URL serves a synthesized MP4. Its segment
                 # index addresses the underlying source, which can also be
                 # the archival object. Transfer that key once for both roles.
-                if not ignore_transfer and any(
-                    f.get("virtual_mp4") for f in media_files.get("streaming") or []
+                if not ignore_transfer and (
+                    media_files.get("timeline") or
+                    any(f.get("virtual_mp4") for f in media_files.get("streaming") or [])
                 ):
                     media_files = src_api.get_media(media.id).media_files.to_dict()
                 transferred = {}
-                for key in ['streaming', 'archival', 'audio', 'image', 'thumbnail', 'thumbnail_gif']:
+                sources = []
+                for key in ['streaming', 'archival', 'audio', 'image', 'thumbnail', 'thumbnail_gif', 'timeline']:
                     if ignore_transfer:
                         continue
                     if media_files.get(key):
@@ -211,10 +213,15 @@ def clone_media_list(src_api, query_params, dest_project, media_mapping={}, dest
                             if src_path not in transferred:
                                 transferred[src_path] = transfer(src_path, media_id=response.id[0])
                             media_def['path'] = transferred[src_path]
-                            if key == 'streaming':
+                            if key in ('streaming', 'timeline'):
                                 src_segments = media_def.pop('segment_info', None)
                                 media_def['segment_info'] = transfer(src_segments, media_id=response.id[0])
-                            if key in ['streaming', 'archival']:
+                            if key == 'timeline':
+                                # The destination validates these spans from the copied indexes.
+                                media_def.pop('timeline_start', None)
+                                media_def.pop('timeline_count', None)
+                                sources.append(media_def)
+                            elif key in ['streaming', 'archival']:
                                 dest_api.create_video_file(response.id[0], role=key,
                                                            video_definition=media_def)
                             elif key in ['image', 'thumbnail', 'thumbnail_gif']:
@@ -223,6 +230,9 @@ def clone_media_list(src_api, query_params, dest_project, media_mapping={}, dest
                             elif key in ['audio']:
                                 dest_api.create_audio_file(response.id[0], role=key,
                                                            audio_definition=media_def)
+                # Register after the continuous proxies, even for an all-black edit.
+                if not ignore_transfer and media_files.get('timeline') is not None:
+                    dest_api.create_video_timeline(response.id[0], video_timeline_spec={'sources': sources})
                 if media.media_files.ids:
                     dest_ids = []
                     for id_ in media.media_files.ids:
