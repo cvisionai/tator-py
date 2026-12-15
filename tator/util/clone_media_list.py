@@ -192,6 +192,14 @@ def clone_media_list(src_api, query_params, dest_project, media_mapping={}, dest
             # Transfer videos.
             if media.media_files:
                 media_files = media.media_files.to_dict()
+                # A signed virtual URL serves a synthesized MP4. Its segment
+                # index addresses the underlying source, which can also be
+                # the archival object. Transfer that key once for both roles.
+                if not ignore_transfer and any(
+                    f.get("virtual_mp4") for f in media_files.get("streaming") or []
+                ):
+                    media_files = src_api.get_media(media.id).media_files.to_dict()
+                transferred = {}
                 for key in ['streaming', 'archival', 'audio', 'image', 'thumbnail', 'thumbnail_gif']:
                     if ignore_transfer:
                         continue
@@ -200,7 +208,9 @@ def clone_media_list(src_api, query_params, dest_project, media_mapping={}, dest
                             media_def = {k: v for k, v in item.items()
                                          if v is not None}
                             src_path = media_def.pop('path', None)
-                            media_def['path'] = transfer(src_path, media_id=response.id[0])
+                            if src_path not in transferred:
+                                transferred[src_path] = transfer(src_path, media_id=response.id[0])
+                            media_def['path'] = transferred[src_path]
                             if key == 'streaming':
                                 src_segments = media_def.pop('segment_info', None)
                                 media_def['segment_info'] = transfer(src_segments, media_id=response.id[0])

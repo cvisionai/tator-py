@@ -133,7 +133,7 @@ class MediaUtil:
       raise RuntimeError(f"Media {media.id} does not have streaming or image media!")
 
   def get_clip(self, frame_ranges):
-    """ Given a list of frame ranges generate a temporary mp4
+    """ Generate a temporary MP4 clip, or a MOV clip for virtual ProRes.
 
       :param frame_ranges: tuple or list of tuples representing (begin,
                                      end) -- range is inclusive!
@@ -159,20 +159,39 @@ class MediaUtil:
       assert not impacted_segments is None, "Unable to calculate impacted video segments"
       lookup, segment_info = self._make_temporary_videos(impacted_segments)
 
+    virtual = (self._segment_info or {}).get("virtual_mp4")
+    extension = "mov" if virtual and virtual.get("codec") == "prores" else "mp4"
+    leading_pictures = {}
+    if virtual:
+      leading_pictures = {
+        block["frame_start"]: block["frame_start"] - block["decode_start"]
+        for _, block in self._moof_data if "decode_start" in block
+      }
     with open(os.path.join(self._temp_dir, "vid_list.txt"), "w") as vid_list:
-      for idx, (_, f_p) in enumerate(lookup.values()):
-        mux_0 = os.path.join(self._temp_dir, f"{idx}_0.mp4")
+      for idx, (start_frame, f_p) in enumerate(lookup.values()):
+        mux_0 = os.path.join(self._temp_dir, f"{idx}_0.{extension}")
+        leading = leading_pictures.get(start_frame, 0)
+        filters = []
+        if leading:
+          # A disjoint range starts a new HEVC GOP. Remove only pictures
+          # that need the missing previous GOP and close the DTS gap.
+          filters = [
+            "-bsf:v",
+            "noise=drop='lt(pts,startpts)',"
+            f"setts=pts=PTS:dts='STARTDTS+(N+{leading})*DURATION'",
+          ]
         args = ["ffmpeg",
                 "-y",
                 "-i", f_p,
                 "-c", "copy",
+                *filters,
                 "-muxpreload", "0",
                 "-muxdelay", "0",
                 mux_0]
         proc = subprocess.run(args, check=True, capture_output=True)
         vid_list.write(f"file '{mux_0}'\n")
 
-    output_file = os.path.join(self._temp_dir, "concat.mp4")
+    output_file = os.path.join(self._temp_dir, f"concat.{extension}")
     args = ["ffmpeg",
             "-y",
             "-f", "concat",
@@ -300,9 +319,10 @@ class MediaUtil:
         else:
           frame_seg.add(self._moof_data[guess_idx][0])
           frame_seg.add(self._moof_data[guess_idx][0]+1)
-          if frame - moof['frame_start'] > moof['frame_samples'] - 5:
-            # Handle boundary conditions
-            if guess_idx + 1 in self._moof_data:
+          # An open HEVC GOP stores its last displayed pictures after the
+          # next random-access point in decode order.
+          if moof['frame_start'] + moof['frame_samples'] - frame <= moof.get('trailing_samples', 0):
+            if guess_idx + 1 < len(self._moof_data):
               frame_seg.add(self._moof_data[guess_idx+1][0])
               frame_seg.add(self._moof_data[guess_idx+1][0]+1)
           break
@@ -353,9 +373,12 @@ class MediaUtil:
           segment_frame_start = segment['frame_start']
 
         if 'frame_samples' in segment:
+          count = segment['frame_samples']
+          if 'virtual_mp4' in self._segment_info and segment_idx == segments[-2]:
+            count -= segment.get('trailing_samples', 0)
           segment_info.append({
               'frame_start': segment['frame_start'],
-              'num_frames': segment['frame_samples']})
+              'num_frames': count})
 
         if last_io[0] + last_io[1] == segment['offset']:
           # merge contigous blocks
@@ -428,6 +451,22 @@ class MediaUtil:
       for batch_idx, frame in enumerate(batch):
         outputs.extend(["-map", f"{batch_idx}:v","-frames:v", "1", "-q:v", "3"])
         video_filters = []
+        if frame in lookup:
+          first, path = lookup[frame]
+          if "virtual_mp4" in self._segment_info:
+            # This file already starts at the closest random-access point.
+            # Input -ss can skip to the next HEVC CRA and discard the target
+            # picture. Select in display order within the fetched fragments.
+            inputs.extend(["-i", path])
+            video_filters.append(f"select=eq(n\\,{frame - first})")
+          else:
+            inputs.extend(["-ss", self._frame_to_time_str(frame, first), "-i", path])
+        elif self._external_fetch == 'hls':
+          inputs.extend(["-ss", self._frame_to_time_str(frame, None),
+                         "-f", "hls",
+                         "-i", self._video_file])
+        else:
+          raise ValueError(f"Failed to find frame {frame} in segmented mp4!")
         if crop_filter:
           video_filters.append(crop_filter[frame_idx])
         if scale_filter:
@@ -436,15 +475,6 @@ class MediaUtil:
           outputs.extend(["-vf", ",".join(video_filters)])
 
         outputs.append(os.path.join(self._temp_dir,f"{frame_idx}.{render_format}"))
-        if frame in lookup:
-          inputs.extend(["-ss", self._frame_to_time_str(frame, lookup[frame][0]),
-                         "-i", lookup[frame][1]])
-        elif self._external_fetch == 'hls':
-          inputs.extend(["-ss", self._frame_to_time_str(frame, None),
-                         "-f", "hls",
-                         "-i", self._video_file])
-        else:
-          raise ValueError("Failed to find frame {frame} in segmented mp4!")
         frame_idx += 1
 
       # Now add all the cmds in
