@@ -95,7 +95,8 @@ def _ingest(api, project, video_type, source, *, virtual=True, media_id=None):
     while True:
         result = api.get_transcode(uid)
         assert result.spec.prefer_original is True
-        status = result.job.status
+        # Job status mirrors the Argo phase ("Running", "Succeeded").
+        status = result.job.status.lower()
         if status not in ("pending", "running"):
             assert status == "succeeded", (uid, status)
             break
