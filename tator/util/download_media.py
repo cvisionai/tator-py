@@ -95,7 +95,18 @@ def download_media(api, media, out_path, quality=None,media_type=None, codec_or_
         if _is_none_or_eq(media_type,"archival") and len(archival) > 0:
             url = archival[_find_best_match(archival,quality, codec_or_mime)].path
         elif _is_none_or_eq(media_type,"streaming") and len(streaming) > 0:
-            url = streaming[_find_best_match(streaming,quality, codec_or_mime)].path
+            stream = streaming[_find_best_match(streaming, quality, codec_or_mime)]
+            url = stream.path
+            if stream.get("virtual_mp4") and not url.startswith(("http://", "https://")):
+                # The raw key belongs to the archive. Only the signed streaming
+                # URL reconstructs the MP4 described by this rendition's index.
+                signed = api.get_media(media.id, presigned=3600).media_files.streaming
+                urls = [item.path for item in signed
+                        if item.get("virtual_mp4") and item.resolution == stream.resolution
+                        and item.codec == stream.codec]
+                if len(urls) != 1 or not urls[0].startswith(("http://", "https://")):
+                    raise ValueError(f"Cannot resolve virtual stream for media {media.id}")
+                url = urls[0]
         elif _is_none_or_eq(media_type,"image") and image:
             url = image[_find_best_match(image,quality, codec_or_mime)].path
         elif media_type == "thumbnail":

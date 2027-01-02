@@ -34,7 +34,9 @@ def get_images(file_path, media_or_state, num_images=None, width=None, height=No
         height = img.height
     elif isinstance(media_or_state, tator.models.Media):
         streaming = None
-        if media_or_state.media_files:
+        # GetFrame defaults to the original size on an edited presentation.
+        # Its continuous streaming files are all lower-resolution proxies.
+        if media_or_state.media_files and media_or_state.media_files.get("timeline") is None:
             media_defs = media_or_state.media_files.streaming
             for media_def in media_defs:
                 if streaming is None:

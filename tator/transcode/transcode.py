@@ -284,21 +284,13 @@ def convert_streaming(host, token, media, path, outpath, raw_width, raw_height, 
     logger.info('ffmpeg cmd = {}'.format(cmd))
     _launch_and_monitor_resources(cmd)
 
-    api = get_api(host, token)
-    media_obj = api.get_media(media)
+    if not inhibit_upload:
+        upload_streaming(get_api(host, token), media, outpath, resolutions, bucket_id)
 
-    # Skip this check for now, need to calculate concat duration for concat files
-    '''
-    for ridx, resolution in enumerate(resolutions):
-        output_file = os.path.join(outpath, f"{resolution}.mp4")
-        _, res_length = get_length_of_file(output_file)
-        length_delta = abs((media_obj.num_frames - res_length)/media_obj.num_frames)
-        assert length_delta < 0.1 # Assert length delta is less than 10 percent.
-    '''
-    
-    # if we are inhibiting upload, we are done!
-    if inhibit_upload:
-        return
+
+def upload_streaming(api, media, outpath, resolutions, bucket_id=None):
+    """Index and register completed streaming outputs, including verified custom transcodes."""
+    media_obj = api.get_media(media)
 
     for resolution in resolutions:
         output_file = os.path.join(outpath, f"{resolution}.mp4")

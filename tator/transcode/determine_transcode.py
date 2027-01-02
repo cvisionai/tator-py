@@ -85,7 +85,7 @@ def update_media(host, token, media_type, media_id, path):
     })
     assert isinstance(response, tator.models.MessageResponse)
 
-def determine_transcode(host, token, media_type, media_id, path, group_to, project=None):
+def determine_transcode(host, token, media_type, media_id, path, group_to, project=None, *, media_obj=None):
     """ Determine transcode workloads to be performed.
 
     :param host: URL of host.
@@ -96,6 +96,7 @@ def determine_transcode(host, token, media_type, media_id, path, group_to, proje
     :param path: Path to original file.
     :param group_to: Resolutions less or equal to this will be grouped into one workload.
     :param project: Unique integer identifying a project. Only needed if media_type is -1.
+    :param media_obj: Existing media if the caller has already fetched its files.
     """
     info_path = path[0] if isinstance(path, list) else path
     fps, num_frames, width, height, audio = _get_video_info(info_path)
@@ -115,23 +116,25 @@ def determine_transcode(host, token, media_type, media_id, path, group_to, proje
 
     assert isinstance(media_type_obj, tator.models.MediaType)
 
-    # Get media object
-    try:
-        media_obj = api.get_media(media_id)
-    except:
-        media_obj = None
+    if media_obj is None:
+        try:
+            media_obj = api.get_media(media_id)
+        except Exception:
+            media_obj = None
 
+    # The original replaces the profile's encoder at this height. Looking
+    # only for (height, codec) would re-encode it on every subsequent import.
+    virtual_heights = set()
+    existing_streaming_resolutions = set()
     if media_obj:
         # Get existing streaming/archival/audio file info
         if media_obj.media_files and media_obj.media_files.streaming:
-            existing_streaming_resolutions = set(
-                [
-                    (stream_info.resolution[0], find_best_encoder(stream_info.codec))
-                    for stream_info in media_obj.media_files.streaming
-                ]
-            )
-        else:
-            existing_streaming_resolutions = []
+            for stream in media_obj.media_files.streaming:
+                resolution = stream.resolution[0]
+                if stream.get("virtual_mp4"):
+                    virtual_heights.add(resolution)
+                else:
+                    existing_streaming_resolutions.add((resolution, find_best_encoder(stream.codec)))
 
         if media_obj.media_files and media_obj.media_files.archival:
             existing_archival_resolutions = set(
@@ -147,7 +150,6 @@ def determine_transcode(host, token, media_type, media_id, path, group_to, proje
         if audio and media_obj.media_files and media_obj.media_files.audio:
             audio = False
     else:
-        existing_streaming_resolutions = set()
         existing_archival_resolutions = set()
 
     if media_type_obj.streaming_config:
@@ -162,21 +164,18 @@ def determine_transcode(host, token, media_type, media_id, path, group_to, proje
     available_resolutions = list(config_map)
     logger.info(f"Selected Resolutions {available_resolutions}")
 
-    # Returns `True` if the resolution is smaller than the source video and it does not exist
-    # already in the media object
-    def _is_resolution_needed(resolution):
-        if resolution > height:
-            return False
-        if (resolution, find_best_encoder(config_map[resolution]["vcodec"])) in existing_streaming_resolutions:
-            return False
-        return True
+    def _has_stream(resolution, config):
+        return (resolution in virtual_heights or
+                (resolution, find_best_encoder(config["vcodec"])) in existing_streaming_resolutions)
 
     # Make a list of resolutions needed
-    resolutions = [res for res in available_resolutions if _is_resolution_needed(res)]
+    resolutions = [
+        res for res in available_resolutions if res <= height and not _has_stream(res, config_map[res])
+    ]
     if height < max(available_resolutions) and not height in resolutions:
         smallest_higher_res = min(r for r in available_resolutions if r > height)
 
-        if not (height, find_best_encoder(config_map[smallest_higher_res]["vcodec"])) in existing_streaming_resolutions:
+        if not _has_stream(height, config_map[smallest_higher_res]):
             # copy personality form the nearest higher resolution
             config_map[height] = {**config_map[smallest_higher_res], "resolution": height}
             resolutions.append(height)

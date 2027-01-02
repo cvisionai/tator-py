@@ -37,6 +37,45 @@ def _upload_chunk(file_part, chunk_count, chunk_size, file_size, url, path, defa
                 logger.warning(f"Backing off for {10 * attempt} seconds...")
 
 
+
+def _contains_connection_reset(error):
+    """Recognize a socket reset wrapped by urllib3/requests."""
+    pending = [error]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, ConnectionResetError):
+            return True
+        if isinstance(current, BaseException):
+            pending.extend(current.args)
+            pending.extend((current.__cause__, current.__context__))
+    return False
+
+
+def _get_upload_info(api, project, upload_kwargs):
+    try:
+        return api.get_upload_info(project, **upload_kwargs)
+    except requests.exceptions.ConnectionError as error:
+        # A single-part authorization just signs a PUT URL: a lost response
+        # cannot leave an uploaded object or multipart session. A multipart
+        # authorization may allocate a session before the response is lost.
+        # Do not replay it or any later upload/registration operation.
+        session = getattr(api, "session", None)
+        if (upload_kwargs["num_parts"] != 1
+                or type(error) is not requests.exceptions.ConnectionError
+                or not _contains_connection_reset(error)
+                or session is None):
+            raise
+        logger.warning("Connection reset requesting single-part upload authorization; retrying once")
+        # Requests sessions keep their headers/auth but close pooled adapters.
+        # The next request uses a fresh connection.
+        session.close()
+        return api.get_upload_info(project, **upload_kwargs)
+
+
 def _upload_file(
     api,
     project,
@@ -90,7 +129,7 @@ def _upload_file(
         upload_kwargs['filename'] = filename
     if bucket_id is not None:
         upload_kwargs["bucket_id"] = bucket_id
-    upload_info = api.get_upload_info(project, **upload_kwargs)
+    upload_info = _get_upload_info(api, project, upload_kwargs)
 
     # Functor to wrap around file versus URL
     def get_data(path):
